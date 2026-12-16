@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.7.1 (unreleased, 2026-12-16)
+
+The cargo the writer starts itself runs as typed XCCUTE lines. A bounded Custodian job is to start every program
+through a declared line with xccute's own execution; the gate's `cargo locate-project` (rule O1, run first by every
+transform, a replay too) and the oracle's proof compile (`cargo check`, its words already declared) were plain
+`std::process::Command` calls.
+
+### What changed
+
+- `lines::Cargo` declares `cargo locate-project [--workspace] [--message-format F]` beside `check`;
+  `lines::cargo_locate_workspace()` is the rule O1 line.
+- `lines::run_cargo(line, dir, env)`: a declared cargo line run by the cargo that runs us (`$CARGO`, else `cargo`,
+  through custodian_kit's `exec::At`), in `dir`, with `env` added, through xccute_runtime's `CommandChainExecutor`
+  (the argv path of the `CompositeShellCommand` adapter), its whole `Output` kept by the executor's `handle_output`
+  hook. It is the same `Output` `Command::output` gave: stdout and stderr captured as bytes, stdin closed, so the
+  oracle reads exactly what it read. (custodian_kit's `exec::Plan` walker is not used for these two: it re-joins stdout
+  line by line, stops at a line that is not UTF-8, reads stderr as a string and leaves stdin open, so the oracle's
+  parse input could differ.)
+- `gate::workspace_root` and `CargoOracle::run_tests` run through it; the same words, working folder, variables
+  (`CARGO_TARGET_DIR`, the proof place's), exit status, stdout and stderr handling as before.
+- klepto 0.3.6 (its `cargo metadata` a typed XCCUTE line too).
+
+### Proof
+
+- `tests/xccute_cargo.rs::the_gates_workspace_root_is_unchanged`: the rule O1 line renders exactly the old words; the
+  workspace root of a fixture's root and member is the root; for the root, a member and a nested folder the executor's
+  status and stdout equal the plain call's; outside any workspace both fail.
+- `tests/xccute_cargo.rs::the_oracles_compile_and_verdict_are_unchanged`: on a fixture with a package that compiles and
+  one that does not (E0308), the executor's status and stdout bytes equal the plain call's (the build warm), the
+  diagnostics parsed from them are equal, and the oracle's verdict is `ok` and `not ok` with the E0308 error.
+- `--lib` 12, `--test gate` 17, `--test transform` 16, `--test xccute_cargo` 2 passed; `--test replay` 15 passed and 1 failed,
+  `a_replay_is_reverted_to_the_exact_state_before` (a set-user-id bit not kept on this machine's temporary folder),
+  which fails the same way on 0.7.0 itself (`f894001`): not this change.
+- Built against klepto 0.3.6 from its worktree (`--config patch.crates-io.klepto.path=…`); the committed Cargo.lock is
+  0.7.0's, to be made again when klepto 0.3.6 is published.
+
 ## 0.7.0 (2026-11-06)
 
 Two things a campaign of kept states needs from its writer. The replay specs of the BFCB ordered history were made

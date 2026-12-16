@@ -307,11 +307,8 @@ fn edit_manifest(before: &str, edits: &[ManifestEdit]) -> Result<String> {
 pub fn workspace_root(root: &Path) -> Result<PathBuf> {
     // James's battery rule, before any cargo line
     custodian_kit::power::cargo_may_start()?;
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let out = std::process::Command::new(cargo)
-        .args(["locate-project", "--workspace", "--message-format", "plain"])
-        .current_dir(root)
-        .output()?;
+    // the declared line (`crate::lines::cargo_locate_workspace`), run by the cargo that runs us through xccute's executor
+    let out = crate::lines::run_cargo(&crate::lines::cargo_locate_workspace(), root, &[])?;
     if !out.status.success() {
         // cargo could not load the workspace (a manifest mid-change): the governing root by cargo's rule, as
         // custodian_kit's requirements reading reads it, so a proof's copy carries the root cargo will look for

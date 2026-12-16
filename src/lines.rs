@@ -642,11 +642,79 @@ fn transform_valid(line: &Transform) -> CommandValidationResult {
     }
 }
 
-/// cargo, as the oracle runs it.
+/// cargo, as the oracle and the gate run it.
 #[derive(CompositeShell, Debug, Clone, Copy, Default)]
 #[shell(program = "cargo")]
 #[composite(command = "check", ty = CargoCheck, init = "package")]
+#[composite(command = "locate-project", method = "locate_project", ty = CargoLocateProject)]
 pub struct Cargo;
+
+/// `cargo locate-project [--workspace] [--message-format FORMAT]`: the manifest of the package, or with `--workspace`
+/// of the workspace, a folder belongs to (the gate's rule O1).
+#[allow(clippy::duplicated_attributes)]
+#[derive(SimpleSubCommand, Debug, Clone, Default)]
+#[subcommand(segment = "locate-project")]
+#[exit_status(code = 0, word = "located")]
+#[exit_status(code = 101, word = "no workspace read")]
+pub struct CargoLocateProject {
+    #[arg(flag = "--workspace")]
+    pub workspace: bool,
+    #[builder(into)]
+    #[arg(kv = "--message-format")]
+    pub message_format: Option<OsString>,
+}
+
+/// `cargo locate-project --workspace --message-format plain`: the gate's rule O1 line.
+pub fn cargo_locate_workspace() -> CargoLocateProjectRooted<Cargo> {
+    Cargo::locate_project().workspace().message_format("plain")
+}
+
+/// A declared cargo line run by the cargo that runs us (`$CARGO`, else `cargo`), in `dir`, with `env` added, through
+/// xccute_runtime's own executor (`CommandChainExecutor`, the argv path of the `CompositeShellCommand` adapter), its
+/// whole output kept by the executor's `handle_output` hook: the same `Output` `Command::output` gives (stdout and
+/// stderr captured as bytes, stdin closed), so what is read from it is read as before.
+pub fn run_cargo<C>(line: &C, dir: &Path, env: &[(OsString, OsString)]) -> std::io::Result<std::process::Output>
+where
+    C: CompositeShellCommand + ValidatedCommand + Clone + 'static,
+{
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use xccute_runtime::{CaptureMode, CommandChainExecutor, CommandError, ShellCommand};
+    struct Kept<C> {
+        line: custodian_kit::exec::At<C>,
+        dir: PathBuf,
+        env: Vec<(OsString, OsString)>,
+        output: Rc<RefCell<Option<std::process::Output>>>,
+    }
+    impl<C: CompositeShellCommand> ShellCommand for Kept<C> {
+        fn build(&self) -> String {
+            CompositeShellCommand::build_display(&self.line)
+        }
+        fn to_command(&self) -> std::process::Command {
+            let mut c = CompositeShellCommand::to_std_command(&self.line);
+            c.current_dir(&self.dir);
+            c.envs(self.env.iter().map(|(k, v)| (k, v)));
+            c
+        }
+        fn ok_codes(&self) -> &'static [i32] {
+            CompositeShellCommand::ok_codes(&self.line)
+        }
+        fn handle_output(&self, output: &std::process::Output) -> std::result::Result<(), CommandError> {
+            *self.output.borrow_mut() = Some(output.clone());
+            Ok(())
+        }
+    }
+    line.validate().map_err(|e| std::io::Error::other(format!("{}: {e}", line.build_display())))?;
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
+    let output = Rc::new(RefCell::new(None));
+    let kept = Kept { line: custodian_kit::exec::at(cargo, line.clone()), dir: dir.to_path_buf(), env: env.to_vec(), output: Rc::clone(&output) };
+    CommandChainExecutor::new().with_capture(CaptureMode::Output).add_command(kept).run().map_err(|e| match e {
+        CommandError::Io(e) => e,
+        other => std::io::Error::other(other.to_string()),
+    })?;
+    let kept = output.borrow_mut().take();
+    kept.ok_or_else(|| std::io::Error::other("the executor kept no output"))
+}
 
 /// `cargo check -p PACKAGE --message-format=json [--no-default-features] [--features A,B] [--offline] [--lib] [--bins]
 /// [--tests]`.

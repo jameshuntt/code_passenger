@@ -6,7 +6,6 @@ use crate::proof_dir::ProofDir;
 use klepto::{parse_cargo_json, CheckJob, Diagnostic, GatePlan, Oracle, OracleResult};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub struct CargoOracle {
     root: PathBuf,
@@ -169,15 +168,13 @@ impl CargoOracle {
         if let Err(e) = custodian_kit::power::cargo_may_start() {
             return internal(e.to_string());
         }
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let mut cmd = Command::new(cargo);
-        cmd.args(xccute_contract::CompositeShellCommand::argv(&line));
-        cmd.current_dir(&cwd);
-        cmd.env("CARGO_TARGET_DIR", target_dir);
+        // run by the cargo that runs us, in the copy, through xccute's executor (`crate::lines::run_cargo`): the same
+        // output `Command::output` gave, read below as before
+        let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![("CARGO_TARGET_DIR".into(), target_dir.into_os_string())];
         if self.proof.is_some() {
-            cmd.envs(crate::proof_dir::PROOF_ENV.iter().copied());
+            env.extend(crate::proof_dir::PROOF_ENV.iter().map(|(k, v)| (k.into(), v.into())));
         }
-        let output = match cmd.output() {
+        let output = match crate::lines::run_cargo(&line, &cwd, &env) {
             Ok(o) => o,
             Err(e) => return internal(format!("could not run cargo: {e}")),
         };

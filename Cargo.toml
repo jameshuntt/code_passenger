@@ -1,6 +1,6 @@
 [package]
 name = "code_passenger"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2024"
 rust-version = "1.90"
 
@@ -43,7 +43,7 @@ similar = "2.6"
 tempfile = "3.19.1"
 
 # the one extractor
-klepto = "0.3.4"
+klepto = "0.3.6"
 # jobs as folders, the journal and its receipts (agent mode); the scope depth of what a feature turns off
 custodian_kit = { version = "0.5.1", path = "../custodian_kit" }
 # the workspace features document: 1o, its schema declared once
