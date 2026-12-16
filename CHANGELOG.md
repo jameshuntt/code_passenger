@@ -1,40 +1,45 @@
 # Changelog
 
-## 0.7.1 (unreleased, 2026-12-16)
+## 0.7.1 (2026-12-16)
 
-The cargo the writer starts itself runs as typed XCCUTE lines. A bounded Custodian job is to start every program
-through a declared line with xccute's own execution; the gate's `cargo locate-project` (rule O1, run first by every
-transform, a replay too) and the oracle's proof compile (`cargo check`, its words already declared) were plain
-`std::process::Command` calls.
+The cargo the writer starts itself, as typed XCCUTE lines. A bounded Custodian job starts every program through a
+declared line that xccute runs; two cargo calls in code-passenger were plain `std::process::Command`s: the gate's
+`cargo locate-project` (rule O1, the first thing every transform runs, a replay too), and the oracle's proof compile,
+whose words were already the declared `cargo check` line but which ran outside any executor. Both now run through
+xccute_runtime's executor, with the same words, working folder, variables and output as before. On klepto 0.3.6, whose
+`cargo metadata` is a declared line too, and custodian_kit 0.5.1, pinned at d930276. Patch, not minor: what a run does
+and says is unchanged; the public additions are the lines and the runner below. Links are pinned to 11d2429, the lines
+before to f894001 (0.7.0).
 
-### What changed
+- **The gate's rule O1 line.** `workspace_root` ran `Command::new(cargo).args(["locate-project", "--workspace",
+  "--message-format", "plain"])` in the root and read its stdout ([gate.rs L307-L325 before](https://github.com/jameshuntt/code_passenger/blob/f8940014009dc6345e872b2cb660c102fedef513/src/gate.rs#L307-L325)).
+  `lines::Cargo` now declares `locate-project` ([L645-L665](https://github.com/jameshuntt/code_passenger/blob/11d2429d9a163f82d013af7c269827e8639443fc/src/lines.rs#L645-L665)), `cargo_locate_workspace` is the
+  line ([L667-L670](https://github.com/jameshuntt/code_passenger/blob/11d2429d9a163f82d013af7c269827e8639443fc/src/lines.rs#L667-L670)), and `workspace_root` runs it ([gate.rs L311](https://github.com/jameshuntt/code_passenger/blob/11d2429d9a163f82d013af7c269827e8639443fc/src/gate.rs#L311)).
+- **The oracle's proof compile.** `run_tests` handed the declared `cargo check` line's words to `Command::new(cargo)` with
+  `CARGO_TARGET_DIR` and the proof place's variables, in the copy, and read `output()` ([oracle.rs L172-L184 before](https://github.com/jameshuntt/code_passenger/blob/f8940014009dc6345e872b2cb660c102fedef513/src/oracle.rs#L172-L184)).
+  It now runs the same line through `run_cargo` with the same variables in the same folder, and reads the output as
+  before ([oracle.rs L171-L181](https://github.com/jameshuntt/code_passenger/blob/11d2429d9a163f82d013af7c269827e8639443fc/src/oracle.rs#L171-L181)).
+- **`lines::run_cargo(line, dir, env)`** ([L672-L717](https://github.com/jameshuntt/code_passenger/blob/11d2429d9a163f82d013af7c269827e8639443fc/src/lines.rs#L672-L717)): the line run by the cargo that runs us
+  (`$CARGO`, else `cargo`, through custodian_kit's `exec::At`), in `dir`, with `env` added, through xccute_runtime's
+  `CommandChainExecutor` (the argv path of its `CompositeShellCommand` adapter); the executor's `handle_output` hook
+  keeps the whole `Output`, the one `Command::output` gave: stdout and stderr as bytes, stdin closed. custodian_kit's
+  `exec::Plan` walker is not used for these two: it joins stdout again line by line, stops at a line that is not UTF-8,
+  reads stderr as a string and leaves stdin open, so the oracle's input could differ.
+- The public API, from the rustdoc JSON of 0.7.0 and 0.7.1: five items and one method added, nothing removed or
+  changed: `lines::CargoLocateProject` (and the derive's `CargoLocateProjectNested`, `CargoLocateProjectRooted`),
+  `Cargo::locate_project`, `lines::cargo_locate_workspace`, `lines::run_cargo`.
 
-- `lines::Cargo` declares `cargo locate-project [--workspace] [--message-format F]` beside `check`;
-  `lines::cargo_locate_workspace()` is the rule O1 line.
-- `lines::run_cargo(line, dir, env)`: a declared cargo line run by the cargo that runs us (`$CARGO`, else `cargo`,
-  through custodian_kit's `exec::At`), in `dir`, with `env` added, through xccute_runtime's `CommandChainExecutor`
-  (the argv path of the `CompositeShellCommand` adapter), its whole `Output` kept by the executor's `handle_output`
-  hook. It is the same `Output` `Command::output` gave: stdout and stderr captured as bytes, stdin closed, so the
-  oracle reads exactly what it read. (custodian_kit's `exec::Plan` walker is not used for these two: it re-joins stdout
-  line by line, stops at a line that is not UTF-8, reads stderr as a string and leaves stdin open, so the oracle's
-  parse input could differ.)
-- `gate::workspace_root` and `CargoOracle::run_tests` run through it; the same words, working folder, variables
-  (`CARGO_TARGET_DIR`, the proof place's), exit status, stdout and stderr handling as before.
-- klepto 0.3.6 (its `cargo metadata` a typed XCCUTE line too).
+Tests: `tests/xccute_cargo.rs`: `the_gates_workspace_root_is_unchanged` ([L39](https://github.com/jameshuntt/code_passenger/blob/11d2429d9a163f82d013af7c269827e8639443fc/tests/xccute_cargo.rs#L39)): the rule O1
+line's words are the old ones; a fixture's root and member give the root; for the root, a member and a nested folder,
+the executor's status and stdout equal the plain call's; outside any workspace both fail.
+`the_oracles_compile_and_verdict_are_unchanged` ([L64](https://github.com/jameshuntt/code_passenger/blob/11d2429d9a163f82d013af7c269827e8639443fc/tests/xccute_cargo.rs#L64)): for a package that compiles and
+one that does not (E0308), the executor's status and stdout bytes equal the plain call's on a warm build, the
+diagnostics parsed from them are equal, and the oracle's verdict is `ok` and not `ok` with the E0308 error. Custodian
+with this code-passenger on its PATH: the synthetic proof's jobs give the same candidates as on 0.7.0 for the same
+trees, and an `add_attribute` job's proof compile reads `greeter ok: true`.
 
-### Proof
-
-- `tests/xccute_cargo.rs::the_gates_workspace_root_is_unchanged`: the rule O1 line renders exactly the old words; the
-  workspace root of a fixture's root and member is the root; for the root, a member and a nested folder the executor's
-  status and stdout equal the plain call's; outside any workspace both fail.
-- `tests/xccute_cargo.rs::the_oracles_compile_and_verdict_are_unchanged`: on a fixture with a package that compiles and
-  one that does not (E0308), the executor's status and stdout bytes equal the plain call's (the build warm), the
-  diagnostics parsed from them are equal, and the oracle's verdict is `ok` and `not ok` with the E0308 error.
-- `--lib` 12, `--test gate` 17, `--test transform` 16, `--test xccute_cargo` 2 passed; `--test replay` 15 passed and 1 failed,
-  `a_replay_is_reverted_to_the_exact_state_before` (a set-user-id bit not kept on this machine's temporary folder),
-  which fails the same way on 0.7.0 itself (`f894001`): not this change.
-- Built against klepto 0.3.6 from its worktree (`--config patch.crates-io.klepto.path=…`); the committed Cargo.lock is
-  0.7.0's, to be made again when klepto 0.3.6 is published.
+`cargo test --locked --all-features`: 121 passed, 0 failed, on Rust 1.90 and on stable (1.97.1); `cargo clippy --locked
+--all-targets --all-features -- -D warnings` is clean.
 
 ## 0.7.0 (2026-11-06)
 
